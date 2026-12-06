@@ -1,0 +1,223 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Warehouse Camera Scanner</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f3f5f7;
+      color: #202124;
+      padding: 20px;
+      margin: 0;
+    }
+
+    .container {
+      max-width: 500px;
+      margin: auto;
+    }
+
+    .card {
+      background: white;
+      padding: 20px;
+      border-radius: 14px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.07);
+    }
+
+    h2 {
+      margin-top: 0;
+    }
+
+    button {
+      width: 100%;
+      padding: 15px;
+      margin-top: 12px;
+      border: none;
+      border-radius: 9px;
+      background: #185abc;
+      color: white;
+      font-size: 16px;
+      font-weight: bold;
+    }
+
+    button.stop {
+      background: #5f6368;
+    }
+
+    #reader {
+      width: 100%;
+      margin-top: 15px;
+    }
+
+    #status {
+      padding: 12px;
+      margin-top: 15px;
+      border-radius: 8px;
+      background: #e8f0fe;
+      color: #174ea6;
+      overflow-wrap: anywhere;
+    }
+
+    .hint {
+      color: #666;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+
+<body>
+<div class="container">
+  <div class="card">
+    <h2>Warehouse Scanner</h2>
+
+    <p class="hint">
+      Scan a product barcode. The barcode will be sent to your
+      Warehouse application.
+    </p>
+
+    <div id="reader"></div>
+
+    <button id="startButton" onclick="startScanner()">
+      Start Camera
+    </button>
+
+    <button class="stop" onclick="stopScanner()">
+      Stop Camera
+    </button>
+
+    <div id="status">
+      Opened successfully. Press Start Camera.
+    </div>
+  </div>
+</div>
+
+<script>
+  let scanner = null;
+  let isRunning = false;
+  let scanLocked = false;
+
+  const statusBox = document.getElementById("status");
+
+  function status(message) {
+    statusBox.textContent = message;
+  }
+
+  async function startScanner() {
+    if (isRunning) return;
+
+    try {
+      if (typeof Html5Qrcode === "undefined") {
+        throw new Error("Scanner library failed to load.");
+      }
+
+      scanLocked = false;
+
+      if (scanner) {
+        try {
+          await scanner.clear();
+        } catch (e) {}
+      }
+
+      scanner = new Html5Qrcode("reader");
+
+      const cameras = await Html5Qrcode.getCameras();
+
+      if (!cameras || cameras.length === 0) {
+        throw new Error("No camera detected.");
+      }
+
+      const selectedCamera =
+        cameras.find(camera =>
+          /back|rear|environment/i.test(camera.label)
+        ) || cameras[0];
+
+      await scanner.start(
+        selectedCamera.id,
+        {
+          fps: 10,
+          qrbox: {
+            width: 280,
+            height: 120
+          },
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.QR_CODE
+          ]
+        },
+        async decodedText => {
+          if (scanLocked) return;
+
+          scanLocked = true;
+          await stopScanner();
+
+          sendBarcode(decodedText);
+        },
+        () => {}
+      );
+
+      isRunning = true;
+      status("Camera ready. Point it at a barcode.");
+
+    } catch (error) {
+      isRunning = false;
+      status("Camera error: " + error.message);
+    }
+  }
+
+  async function stopScanner() {
+    if (scanner && isRunning) {
+      try {
+        await scanner.stop();
+      } catch (e) {}
+    }
+
+    isRunning = false;
+  }
+
+  function sendBarcode(barcode) {
+    if (!window.opener || window.opener.closed) {
+      status("Warehouse window not found. Please open Scanner from Warehouse.");
+      scanLocked = false;
+      return;
+    }
+
+    window.opener.postMessage(
+      {
+        type: "WAREHOUSE_BARCODE",
+        barcode: String(barcode).trim()
+      },
+      "*"
+    );
+
+    status(
+      "Barcode sent: " + barcode +
+      ". Return to your Warehouse tab to continue."
+    );
+  }
+
+  // Warehouse tells this page when it is ready for the next scan.
+  window.addEventListener("message", event => {
+    if (event.source !== window.opener) return;
+
+    if (
+      event.data &&
+      event.data.type === "WAREHOUSE_RESUME"
+    ) {
+      startScanner();
+    }
+  });
+</script>
+</body>
+</html>
