@@ -4,11 +4,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+
   <title>Warehouse Camera Scanner</title>
 
   <script src="https://unpkg.com/html5-qrcode"></script>
 
   <style>
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       font-family: Arial, sans-serif;
       background: #f3f5f7;
@@ -26,11 +31,18 @@
       background: white;
       padding: 20px;
       border-radius: 14px;
-      box-shadow: 0 2px 8px rgba(0,0,0,.07);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, .07);
     }
 
     h2 {
       margin-top: 0;
+      font-size: 24px;
+    }
+
+    .hint {
+      color: #666;
+      font-size: 14px;
+      line-height: 1.5;
     }
 
     button {
@@ -43,42 +55,72 @@
       color: white;
       font-size: 16px;
       font-weight: bold;
+      cursor: pointer;
     }
 
     button.stop {
       background: #5f6368;
     }
 
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
     #reader {
       width: 100%;
-      margin-top: 15px;
+      margin-top: 18px;
+      overflow: hidden;
+      border-radius: 10px;
     }
 
     #status {
-      padding: 12px;
+      padding: 13px;
       margin-top: 15px;
       border-radius: 8px;
       background: #e8f0fe;
       color: #174ea6;
+      font-size: 14px;
+      line-height: 1.5;
       overflow-wrap: anywhere;
     }
 
-    .hint {
-      color: #666;
-      font-size: 14px;
-      line-height: 1.5;
+    #status.error {
+      background: #fce8e6;
+      color: #b3261e;
+    }
+
+    #status.success {
+      background: #e6f4ea;
+      color: #137333;
+    }
+
+    #barcodeResult {
+      margin-top: 15px;
+      padding: 13px;
+      background: #f1f3f4;
+      border-radius: 8px;
+      overflow-wrap: anywhere;
+    }
+
+    .hidden {
+      display: none;
     }
   </style>
 </head>
 
 <body>
+
 <div class="container">
+
   <div class="card">
+
     <h2>Warehouse Scanner</h2>
 
     <p class="hint">
-      Scan a product barcode. The barcode will be sent to your
-      Warehouse application.
+      Scan a product barcode using your phone camera.
+      The scanned barcode will automatically return to
+      your Warehouse application.
     </p>
 
     <div id="reader"></div>
@@ -87,155 +129,375 @@
       Start Camera
     </button>
 
-    <button class="stop" onclick="stopScanner()">
+    <button
+      id="stopButton"
+      class="stop"
+      onclick="stopScanner()"
+    >
       Stop Camera
     </button>
 
     <div id="status">
-      Opened successfully. Press Start Camera.
+      Ready. Press Start Camera to begin.
     </div>
+
+    <div id="barcodeResult" class="hidden"></div>
+
   </div>
+
 </div>
 
+
 <script>
-  let scanner = null;
-  let isRunning = false;
-  let scanLocked = false;
 
-  const statusBox = document.getElementById("status");
+// ==========================================
+// GLOBAL VARIABLES
+// ==========================================
 
-  function status(message) {
-    statusBox.textContent = message;
-  }
+let scanner = null;
+let isScanning = false;
+let scanLocked = false;
 
-  async function startScanner() {
-    if (isRunning) return;
 
-    try {
-      if (typeof Html5Qrcode === "undefined") {
-        throw new Error("Scanner library failed to load.");
-      }
+// ==========================================
+// STATUS MESSAGE
+// ==========================================
 
-      scanLocked = false;
+function showStatus(message, type = "") {
 
-      if (scanner) {
-        try {
-          await scanner.clear();
-        } catch (e) {}
-      }
+  const box = document.getElementById("status");
 
-      scanner = new Html5Qrcode("reader");
+  box.textContent = message;
+  box.className = type;
+}
 
-      const cameras = await Html5Qrcode.getCameras();
 
-      if (!cameras || cameras.length === 0) {
-        throw new Error("No camera detected.");
-      }
+// ==========================================
+// START CAMERA
+// ==========================================
 
-      const selectedCamera =
-        cameras.find(camera =>
-          /back|rear|environment/i.test(camera.label)
-        ) || cameras[0];
+async function startScanner() {
 
-      await scanner.start(
-        selectedCamera.id,
-        {
-          fps: 10,
-          qrbox: {
-            width: 280,
-            height: 120
-          },
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.CODE_39,
-            Html5QrcodeSupportedFormats.ITF,
-            Html5QrcodeSupportedFormats.QR_CODE
-          ]
-        },
-        async decodedText => {
-          if (scanLocked) return;
+  if (isScanning) return;
 
-          scanLocked = true;
-          await stopScanner();
+  scanLocked = false;
 
-          sendBarcode(decodedText);
-        },
-        () => {}
+  const startButton = document.getElementById("startButton");
+
+  startButton.disabled = true;
+
+  try {
+
+    if (!window.isSecureContext) {
+      throw new Error(
+        "Camera requires a secure HTTPS connection."
       );
-
-      isRunning = true;
-      status("Camera ready. Point it at a barcode.");
-
-    } catch (error) {
-      isRunning = false;
-      status("Camera error: " + error.message);
     }
-  }
 
-  async function stopScanner() {
-    if (scanner && isRunning) {
+    if (!navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia) {
+      throw new Error(
+        "This browser does not support camera access."
+      );
+    }
+
+    if (typeof Html5Qrcode === "undefined") {
+      throw new Error(
+        "Scanner library failed to load. Check your internet connection."
+      );
+    }
+
+    showStatus(
+      "Requesting camera permission...",
+      ""
+    );
+
+    // Find available cameras
+    const cameras = await Html5Qrcode.getCameras();
+
+    if (!cameras || cameras.length === 0) {
+      throw new Error("No camera detected on this device.");
+    }
+
+    // Prefer rear camera
+    const selectedCamera =
+      cameras.find(camera =>
+        /back|rear|environment/i.test(camera.label)
+      ) || cameras[0];
+
+    // Supported barcode formats
+    const formats = [
+      Html5QrcodeSupportedFormats.EAN_13,
+      Html5QrcodeSupportedFormats.EAN_8,
+      Html5QrcodeSupportedFormats.UPC_A,
+      Html5QrcodeSupportedFormats.UPC_E,
+      Html5QrcodeSupportedFormats.CODE_128,
+      Html5QrcodeSupportedFormats.CODE_39,
+      Html5QrcodeSupportedFormats.ITF,
+      Html5QrcodeSupportedFormats.QR_CODE
+    ];
+
+    scanner = new Html5Qrcode(
+      "reader",
+      {
+        formatsToSupport: formats,
+        verbose: false
+      }
+    );
+
+    await scanner.start(
+
+      selectedCamera.id,
+
+      {
+        fps: 10,
+
+        qrbox: {
+          width: 280,
+          height: 130
+        },
+
+        aspectRatio: 1.777
+      },
+
+      async function(decodedText) {
+
+        if (scanLocked) return;
+
+        scanLocked = true;
+
+        await handleSuccessfulScan(decodedText);
+
+      },
+
+      function() {
+        // Ignore normal unsuccessful scan frames.
+      }
+
+    );
+
+    isScanning = true;
+
+    showStatus(
+      "Camera ready. Point it at a barcode.",
+      "success"
+    );
+
+  } catch (error) {
+
+    isScanning = false;
+
+    showStatus(
+      "Camera error: " + error.message,
+      "error"
+    );
+
+    console.error(error);
+
+    if (scanner) {
+
       try {
-        await scanner.stop();
+        await scanner.clear();
       } catch (e) {}
+
+      scanner = null;
     }
 
-    isRunning = false;
-  }
+  } finally {
 
-  
-function sendBarcode(barcode) {
-  if (!window.opener || window.opener.closed) {
-    status("Warehouse window not found. Please reopen Scanner.");
-    scanLocked = false;
+    startButton.disabled = false;
+
+  }
+}
+
+
+// ==========================================
+// STOP CAMERA
+// ==========================================
+
+async function stopScanner() {
+
+  const currentScanner = scanner;
+
+  scanner = null;
+
+  if (!currentScanner) {
+    isScanning = false;
     return;
   }
 
-  // Send barcode to Warehouse Scanner
-  window.opener.postMessage(
-    {
-      type: "WAREHOUSE_BARCODE",
-      barcode: String(barcode).trim()
-    },
-    "*"
+  try {
+
+    if (isScanning) {
+      await currentScanner.stop();
+    }
+
+  } catch (error) {
+
+    console.log("Camera stop:", error);
+
+  }
+
+  isScanning = false;
+
+  try {
+    await currentScanner.clear();
+  } catch (error) {
+    console.log("Scanner clear:", error);
+  }
+
+  showStatus(
+    "Camera stopped.",
+    ""
   );
-
-  status("Barcode sent. Returning to Warehouse...");
-
-  // Automatically close camera tab
-  setTimeout(() => {
-    window.close();
-  }, 700);
 }
 
-    window.opener.postMessage(
+
+// ==========================================
+// SUCCESSFUL BARCODE SCAN
+// ==========================================
+
+async function handleSuccessfulScan(barcode) {
+
+  showStatus(
+    "Barcode detected: " + barcode,
+    "success"
+  );
+
+  document.getElementById("barcodeResult")
+    .classList.remove("hidden");
+
+  document.getElementById("barcodeResult")
+    .textContent = "Barcode: " + barcode;
+
+  // Stop camera before sending barcode
+  await stopScanner();
+
+  // Send barcode to Warehouse tab
+  sendBarcode(barcode);
+}
+
+
+// ==========================================
+// SEND BARCODE TO WAREHOUSE
+// ==========================================
+
+function sendBarcode(barcode) {
+
+  const warehouseWindow = window.opener;
+
+  if (!warehouseWindow || warehouseWindow.closed) {
+
+    showStatus(
+      "Warehouse tab was not found. Please open Camera from Warehouse Scanner.",
+      "error"
+    );
+
+    scanLocked = false;
+
+    return;
+  }
+
+  try {
+
+    warehouseWindow.postMessage(
+
       {
         type: "WAREHOUSE_BARCODE",
         barcode: String(barcode).trim()
       },
+
       "*"
+
     );
 
-    status(
-      "Barcode sent: " + barcode +
-      ". Return to your Warehouse tab to continue."
+    showStatus(
+      "Barcode sent successfully. Returning to Warehouse...",
+      "success"
     );
+
+    // Give the Warehouse page time to receive the barcode.
+    setTimeout(function() {
+
+      window.close();
+
+      // Some browsers may block closing a tab.
+      setTimeout(function() {
+
+        if (!window.closed) {
+
+          showStatus(
+            "Barcode sent. You can now return to the Warehouse tab.",
+            "success"
+          );
+
+        }
+
+      }, 1000);
+
+    }, 700);
+
+  } catch (error) {
+
+    showStatus(
+      "Could not send barcode: " + error.message,
+      "error"
+    );
+
+    scanLocked = false;
+
+  }
+}
+
+
+// ==========================================
+// RECEIVE COMMAND FROM WAREHOUSE
+// ==========================================
+
+window.addEventListener("message", function(event) {
+
+  if (event.source !== window.opener) return;
+
+  if (
+    event.data &&
+    event.data.type === "WAREHOUSE_RESUME"
+  ) {
+
+    // This supports restarting the scanner if
+    // the camera tab is still open.
+
+    startScanner();
+
   }
 
-  // Warehouse tells this page when it is ready for the next scan.
-  window.addEventListener("message", event => {
-    if (event.source !== window.opener) return;
+});
 
-    if (
-      event.data &&
-      event.data.type === "WAREHOUSE_RESUME"
-    ) {
-      startScanner();
-    }
-  });
+
+// ==========================================
+// PAGE INITIALIZATION
+// ==========================================
+
+window.addEventListener("load", function() {
+
+  if (!window.isSecureContext) {
+
+    showStatus(
+      "Please open this scanner using its HTTPS GitHub Pages address.",
+      "error"
+    );
+
+  } else {
+
+    showStatus(
+      "Ready. Press Start Camera to begin.",
+      "success"
+    );
+
+  }
+
+});
+
 </script>
+
 </body>
 </html>
