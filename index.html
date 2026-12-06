@@ -186,12 +186,30 @@
     isRunning = false;
   }
 
-  function sendBarcode(barcode) {
-    if (!window.opener || window.opener.closed) {
-      status("Warehouse window not found. Please open Scanner from Warehouse.");
-      scanLocked = false;
-      return;
-    }
+  
+function sendBarcode(barcode) {
+  if (!window.opener || window.opener.closed) {
+    status("Warehouse window not found. Please reopen Scanner.");
+    scanLocked = false;
+    return;
+  }
+
+  // Send barcode to Warehouse Scanner
+  window.opener.postMessage(
+    {
+      type: "WAREHOUSE_BARCODE",
+      barcode: String(barcode).trim()
+    },
+    "*"
+  );
+
+  status("Barcode sent. Returning to Warehouse...");
+
+  // Automatically close camera tab
+  setTimeout(() => {
+    window.close();
+  }, 700);
+}
 
     window.opener.postMessage(
       {
